@@ -1,0 +1,10 @@
+{
+  "id": "peek-window",
+  "name": "Peek Window",
+  "version": "1.0.0",
+  "minAppVersion": "1.5.0",
+  "description": "Peek at a linked note from the link's long-press menu, without leaving the current note.",
+  "author": "shali",
+  "authorUrl": "https://github.com/shali-note",
+  "isDesktopOnly": false
+}

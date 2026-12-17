@@ -1,0 +1,5 @@
+# build output and local files
+dist/
+data.json
+*.ps1
+サンプル/
