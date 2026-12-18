@@ -154,6 +154,8 @@ function setUpCheckboxes(app, body, file) {
 // 部品自身の保存は、書き込みの競合に弱い（別の場所の変更と重なると後から書いた側が勝つ、閉じる直前の入力は保存されない）ので止めて、
 // 保存と外からの変更への対応は、下の統合の処理で行う
 const SAVE_DELAY_MS = 700;
+// 利用者の操作による変更（入力・削除・元に戻す・やり直し・移動）の種類
+const USER_EVENTS = ["input", "delete", "undo", "redo", "move"];
 let embedFactory; // undefined = まだ試していない、null = 使えない
 
 function getEmbedFactory(app) {
@@ -255,7 +257,7 @@ async function mountEditor(ctx, el, file, text) {
   const make = getEmbedFactory(app);
   if (!make) return null;
   // base: エディタが最後に知っているノートの中身。queue: 保存を1つずつ行うための列
-  const state = { dirty: false, quiet: false, base: text, timer: null, failed: false, saving: false, disposed: false, finalText: null, queue: Promise.resolve() };
+  const state = { dirty: false, quiet: false, base: text, timer: null, failed: false, saving: false, disposed: false, finalText: null, userEmptied: false, queue: Promise.resolve() };
   const schedule = () => {
     state.dirty = true;
     window.clearTimeout(state.timer);
@@ -313,11 +315,24 @@ async function mountEditor(ctx, el, file, text) {
     const disk = await app.vault.read(file);
     state.base = disk;
     setEditorText(disk);
-    // エディタで入力されたとき
+    // エディタで入力されたとき。全部を消したのが、利用者の操作によるものかも覚えておく（下の「空の書き込みを止める」で使う）
     const originalUpdate = ed.onUpdate;
     ed.onUpdate = function (update, changed) {
       originalUpdate.call(this, update, changed);
-      if (changed && !state.quiet) schedule();
+      if (changed && !state.quiet) {
+        const byUser = update.transactions.some((tr) => USER_EVENTS.some((e) => tr.isUserEvent(e)));
+        state.userEmptied = byUser && update.state.doc.length === 0;
+        schedule();
+      }
+    };
+    // Esc で、部品は「編集をやめて閲覧へ戻る」処理を行う。その処理は、エディタの中身を空にしてしまう。
+    // 窓では、編集をやめる操作は、チェックマークのボタンだけにする
+    widget.showPreview = () => {};
+    // エディタが片付けられる直前の中身を覚えておく。片付けたあとの空の中身を、保存しないため
+    const originalDestroy = widget.destroyEditor;
+    widget.destroyEditor = function (...args) {
+      if (state.finalText === null) state.finalText = cm.state.doc.toString();
+      return originalDestroy.apply(this, args);
     };
   } catch {
     try {
@@ -350,6 +365,12 @@ async function mountEditor(ctx, el, file, text) {
   async function saveNow() {
     if (!state.dirty || app.vault.getAbstractFileByPath(file.path) !== file) return;
     const mine = getText();
+    // 空の書き込みを止める。ノートの中身がある状態で、利用者が全部を消した操作でもないのに空になったなら、
+    // エディタの片付けなどで空になっただけなので、書かない（ノートが空になる事故を防ぐ）
+    if (mine === "" && state.base !== "" && !state.userEmptied) {
+      state.dirty = false;
+      return;
+    }
     state.dirty = false;
     state.saving = true;
     let result = null;
