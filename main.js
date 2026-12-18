@@ -1,4 +1,4 @@
-const { Plugin, MarkdownRenderer, MarkdownView, Component, Notice, Platform, TFile, setIcon, getLanguage, moment, parseLinktext } = require("obsidian");
+const { Plugin, MarkdownRenderer, MarkdownView, Component, Scope, Notice, Platform, TFile, setIcon, getLanguage, moment, parseLinktext } = require("obsidian");
 
 const STRINGS = {
   en: {
@@ -622,6 +622,14 @@ class PeekWindow {
     this.attachDrag();
     this.attachResize();
     this.el.addEventListener("pointerdown", () => plugin.raise(this), { capture: true, passive: true });
+    // 窓の中を操作している間は、本体で最後に触った画面（たとえばエクスプローラ）のキー操作が効かないようにする。
+    // これがないと、窓で Enter を押したときに、エクスプローラの選択中のファイルが開いてしまう
+    this.scope = new Scope(plugin.app.scope);
+    this.holdingKeys = false;
+    this.el.addEventListener("focusin", () => this.holdKeys());
+    this.el.addEventListener("focusout", (e) => {
+      if (!this.el.contains(e.relatedTarget)) this.releaseKeys();
+    });
     if (Platform.isMobile) {
       // 窓の上の指の操作が、本体の「端から引く」などの操作に伝わらないようにする
       for (const type of ["touchstart", "touchmove", "touchend"]) {
@@ -804,6 +812,18 @@ class PeekWindow {
     });
   }
 
+  holdKeys() {
+    if (this.holdingKeys) return;
+    this.holdingKeys = true;
+    this.plugin.app.keymap.pushScope(this.scope);
+  }
+
+  releaseKeys() {
+    if (!this.holdingKeys) return;
+    this.holdingKeys = false;
+    this.plugin.app.keymap.popScope(this.scope);
+  }
+
   updateTitle() {
     this.el.querySelector(".peek-window-title")?.setText(this.current.file.basename);
   }
@@ -812,6 +832,7 @@ class PeekWindow {
     if (this.closed) return;
     this.closed = true;
     this.win.removeEventListener("resize", this.onWindowResize);
+    this.releaseKeys();
     const i = this.plugin.windows.indexOf(this);
     if (i >= 0) this.plugin.windows.splice(i, 1);
     // 編集中なら、変更を保存してから片付ける
