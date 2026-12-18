@@ -504,9 +504,7 @@ function mobileStartRect(viewW, viewH, insets = NO_INSETS) {
 
 // ノッチやホームバーで使えない、画面の上下の幅（なければ 0）
 function safeInsets(doc) {
-  const probe = doc.body.createDiv();
-  probe.style.cssText =
-    "position:fixed;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)";
+  const probe = doc.body.createDiv({ cls: "peek-window-probe" });
   const style = doc.defaultView.getComputedStyle(probe);
   const insets = { top: parseFloat(style.paddingTop) || 0, bottom: parseFloat(style.paddingBottom) || 0 };
   probe.remove();

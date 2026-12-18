@@ -101,6 +101,15 @@
   cursor: text;
 }
 
+/* 画面の上下の、使えない幅（ノッチやホームバー）を測るための、見えない要素 */
+.peek-window-probe {
+  position: fixed;
+  visibility: hidden;
+  pointer-events: none;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
 /* 埋め込み部品が付ける、ノート名の見出しと「開く」アイコンは、窓では要らない（窓のタイトルバーにある） */
 .peek-window .peek-window-editor .inline-title,
 .peek-window .peek-window-editor .markdown-embed-title,
