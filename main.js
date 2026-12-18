@@ -4,22 +4,48 @@ const STRINGS = {
   en: {
     peek: "Peek at page",
     peekCommand: "Peek at link under cursor",
+    closeFront: "Close the frontmost peek window",
+    closeAll: "Close all peek windows",
+    collapseAll: "Collapse or restore all peek windows",
     open: "Open page",
     close: "Close",
     back: "Back",
     empty: "(Empty note)",
     notFound: "Note not found",
     taskFailed: "Could not save the checkbox",
+    edit: "Edit",
+    doneEditing: "Done editing",
+    saveFailed: "Could not save the edit in this window",
+    conflictSaved: "This note changed elsewhere too, so what you wrote here was kept at the end of the note",
+    conflictTitle: "A write conflict occurred (typed in the window)",
+    conflictBody: "This note changed elsewhere too, so what you wrote in the window could not be merged automatically. Move what you need into the text, then delete this box.",
+    conflictWritten: "Written in the window:",
+    conflictRemoved: "Deleted in the window:",
+    minimize: "Collapse to title bar",
+    restore: "Restore size",
   },
   ja: {
     peek: "ページをのぞく",
     peekCommand: "カーソルのリンクをのぞく",
+    closeFront: "一番前ののぞき窓を閉じる",
+    closeAll: "のぞき窓をすべて閉じる",
+    collapseAll: "のぞき窓をすべて畳む・戻す",
     open: "ページを開く",
     close: "閉じる",
     back: "戻る",
     empty: "（空のノートです）",
     notFound: "ノートが見つかりません",
     taskFailed: "チェックを保存できませんでした",
+    edit: "編集する",
+    doneEditing: "編集を終える",
+    saveFailed: "窓での編集を保存できませんでした",
+    conflictSaved: "別の場所の変更と重なったため、窓で書いた内容をノートの末尾に残しました",
+    conflictTitle: "書き込みの衝突がありました（窓での入力）",
+    conflictBody: "このノートが別の場所でも変わったため、窓で書いた内容を自動では取り込めませんでした。必要な部分を本文へ移してから、この囲みを消してください。",
+    conflictWritten: "窓で書いた内容:",
+    conflictRemoved: "窓で削除した部分:",
+    minimize: "タイトルバーだけにする",
+    restore: "元の大きさに戻す",
   },
 };
 // getLanguage は Obsidian 1.8.7 以降。古い版は moment の言語を使う（簡体字中国語は zh-cn）
@@ -27,7 +53,10 @@ const LANGUAGE = (getLanguage?.() ?? moment?.locale() ?? "en").replace(/^zh-cn$/
 const TEXT = STRINGS[LANGUAGE] ?? STRINGS.en;
 
 // リンクの長押し・右クリックのメニューが出すイベントの種類（source）
-const LINK_MENU_SOURCES = ["link-context-menu"];
+const LINK_MENU_SOURCE = "link-context-menu";
+// ファイル一覧（エクスプローラ）の右クリックのメニュー。ここでは見出しは関係ないので、ノートの先頭から見せる
+const EXPLORER_MENU_SOURCE = "file-explorer-context-menu";
+const MENU_SOURCES = [LINK_MENU_SOURCE, EXPLORER_MENU_SOURCE];
 // 長押しの直前に触った場所を覚えておく時間（ミリ秒）
 const TOUCH_MEMORY_MS = 3000;
 
@@ -119,6 +148,309 @@ function setUpCheckboxes(app, body, file) {
   );
 }
 
+// ---- 編集（試作）----
+// 本体が `![[ノート]]` の埋め込みに使っている部品（プロパティのパネルと、フロントマターを隠したエディタを持つ）を、
+// そのまま窓に置く。公開されていない内部の仕組み（embedRegistry）なので、使えなければ編集ボタンを出さない（閲覧だけで使える）。
+// 部品自身の保存は、書き込みの競合に弱い（別の場所の変更と重なると後から書いた側が勝つ、閉じる直前の入力は保存されない）ので止めて、
+// 保存と外からの変更への対応は、下の統合の処理で行う
+const SAVE_DELAY_MS = 700;
+let embedFactory; // undefined = まだ試していない、null = 使えない
+
+function getEmbedFactory(app) {
+  if (embedFactory !== undefined) return embedFactory;
+  embedFactory = null;
+  try {
+    const make = app.embedRegistry?.embedByExtension?.md;
+    const probe = make({ app, containerEl: createDiv(), state: {} }, null, "");
+    const ok = ["loadFile", "showEditor", "loadFrontmatter", "save"].every((k) => typeof probe[k] === "function");
+    try {
+      probe.unload();
+    } catch {
+      // 試しに作ったものの後始末に失敗しても、使えるかどうかには関係しない
+    }
+    if (ok) embedFactory = make;
+  } catch {
+    embedFactory = null;
+  }
+  return embedFactory;
+}
+
+// ---- 統合と、統合できなかったときの記録 ----
+// 2つの文を比べて、変わった範囲（前後の同じ部分を除いた真ん中）を求める
+function changedRange(base, local) {
+  let start = 0;
+  const max = Math.min(base.length, local.length);
+  while (start < max && base[start] === local[start]) start++;
+  let endBase = base.length;
+  let endLocal = local.length;
+  while (endBase > start && endLocal > start && base[endBase - 1] === local[endLocal - 1]) {
+    endBase--;
+    endLocal--;
+  }
+  // 絵文字などの2つ組の文字を、真ん中で割らない
+  const isHigh = (c) => c >= 0xd800 && c <= 0xdbff;
+  const isLow = (c) => c >= 0xdc00 && c <= 0xdfff;
+  if (start > 0 && isHigh(base.charCodeAt(start - 1))) start--;
+  if (endBase < base.length && isLow(base.charCodeAt(endBase))) {
+    endBase++;
+    endLocal++;
+  }
+  return { start, endBase, endLocal };
+}
+
+// 変わった範囲の前後の文を目印に探す長さ。長い目印から順に試す
+const MERGE_CONTEXTS = [40, 12, 4];
+
+// base（窓が最後に知っていたノート）から local（窓の中身）への変更を、remote（いまのノート）に当てはめる。
+// 当てはめる場所が1か所に決まらないとき（相手も同じ場所を変えた、同じ文が複数ある）は null
+function mergeChange(base, local, remote) {
+  if (base === local) return remote;
+  const { start, endBase, endLocal } = changedRange(base, local);
+  const baseSeg = base.slice(start, endBase);
+  const localSeg = local.slice(start, endLocal);
+  for (const n of MERGE_CONTEXTS) {
+    const before = base.slice(Math.max(0, start - n), start);
+    const after = base.slice(endBase, endBase + n);
+    const key = before + baseSeg + after;
+    if (!key) return null;
+    const at = remote.indexOf(key);
+    if (at < 0 || remote.indexOf(key, at + 1) >= 0) continue;
+    const from = at + before.length;
+    return remote.slice(0, from) + localSeg + remote.slice(from + baseSeg.length);
+  }
+  return null;
+}
+
+// 統合できなかった窓の入力を、ノートの末尾に残す囲み（callout の中のコードブロック）
+function conflictBlock(base, local, when) {
+  const { start, endBase, endLocal } = changedRange(base, local);
+  // 変わった範囲を含む行を、行ごと取り出す（どの行の話か分かるように）
+  const wholeLines = (text, from, to) => {
+    const a = from > 0 ? text.lastIndexOf("\n", from - 1) + 1 : 0;
+    let b = to > from && text[to - 1] === "\n" ? to - 1 : text.indexOf("\n", to);
+    if (b < 0) b = text.length;
+    return text.slice(a, Math.max(a, b));
+  };
+  const removed = !local.slice(start, endLocal).trim();
+  const body = (removed ? wholeLines(base, start, endBase) : wholeLines(local, start, endLocal)).replace(/\n+$/, "");
+  const longest = Math.max(0, ...(body.match(/`+/g) ?? []).map((m) => m.length));
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  const quote = (t) => t.split("\n").map((line) => (line ? `> ${line}` : ">")).join("\n");
+  return [
+    `> [!warning]- ${TEXT.conflictTitle} ${when}`,
+    `> ${TEXT.conflictBody}`,
+    ">",
+    `> ${removed ? TEXT.conflictRemoved : TEXT.conflictWritten}`,
+    quote(`${fence}\n${body}\n${fence}`),
+  ].join("\n");
+}
+
+// 窓の中に、本体の埋め込み部品（プロパティのパネル＋エディタ）を置く。変更は少し待って保存する。保存の直前に、ディスクの中身を読み直し、
+//   ・自分の知っているままなら、そのまま書く
+//   ・別の場所で変わっていたら、窓の変更だけを、いまのノートに当てはめて書く（統合）
+//   ・統合できなければ、いまのノートの末尾に、窓の入力を囲みにして足して書く（入力は消えない）
+// 失敗したら null を返す
+async function mountEditor(ctx, el, file, text) {
+  const { app, component } = ctx;
+  const make = getEmbedFactory(app);
+  if (!make) return null;
+  // base: エディタが最後に知っているノートの中身。queue: 保存を1つずつ行うための列
+  const state = { dirty: false, quiet: false, base: text, timer: null, failed: false, saving: false, disposed: false, finalText: null, queue: Promise.resolve() };
+  const schedule = () => {
+    state.dirty = true;
+    window.clearTimeout(state.timer);
+    state.timer = window.setTimeout(() => void api.save(), SAVE_DELAY_MS);
+  };
+
+  let widget;
+  let cm;
+  // エディタの中身を、小さな変更として差し替える（カーソルや、見えている位置を保つ）。変更とは数えない
+  const replaceText = (next) => {
+    const current = cm.state.doc.toString();
+    if (current === next) return;
+    const r = changedRange(current, next);
+    state.quiet = true;
+    try {
+      cm.dispatch({ changes: { from: r.start, to: r.endBase, insert: next.slice(r.start, r.endLocal) } });
+    } finally {
+      state.quiet = false;
+    }
+  };
+  // ノートの中身を丸ごと入れ替えたとき（統合の結果、外からの変更）は、プロパティのパネルも読み直す
+  const setEditorText = (next) => {
+    replaceText(next);
+    try {
+      widget.loadFrontmatter(next);
+    } catch {
+      // パネルが更新できなくても、本文は正しい
+    }
+  };
+
+  try {
+    widget = make({ app, containerEl: el, state: {} }, file, "");
+    // 部品は、プロパティのパネルで変更されたときも、入力から約2秒後にも、save を呼ぶ。ここで受け取って、こちらの保存に回す。
+    // パネルの変更のときは、新しいノート全体が渡される
+    widget.save = (next) => {
+      if (typeof next === "string") replaceText(next);
+      schedule();
+      return Promise.resolve();
+    };
+    // 外からの変更への対応も、こちらで行う
+    widget.onFileChanged = () => {};
+    component.addChild(widget);
+    widget.editable = true;
+    await widget.loadFile(file);
+    widget.showEditor();
+    try {
+      // プロパティのパネルは、折りたたまれて始まるので開いておく
+      widget.metadataEditor?.setCollapse?.(false);
+    } catch {
+      // 開けなくても、パネルの見出しを押せば開く
+    }
+    const ed = widget.editMode;
+    cm = ed.cm;
+    // 読み込んだ中身と、いまのディスクが違えば、ディスクに合わせる
+    const disk = await app.vault.read(file);
+    state.base = disk;
+    setEditorText(disk);
+    // エディタで入力されたとき
+    const originalUpdate = ed.onUpdate;
+    ed.onUpdate = function (update, changed) {
+      originalUpdate.call(this, update, changed);
+      if (changed && !state.quiet) schedule();
+    };
+  } catch {
+    try {
+      if (widget) component.removeChild(widget);
+    } catch {
+      // 後始末に失敗しても、閲覧に戻れればよい
+    }
+    return null;
+  }
+
+  // 片付けたあとでも読めるよう、最後の中身を覚えておく
+  const getText = () => state.finalText ?? cm.state.doc.toString();
+  const dom = cm.contentDOM;
+  // 入力中は、ホットキーやコマンドがこのエディタに向くようにする
+  dom.addEventListener("focusin", () => {
+    try {
+      app.workspace.activeEditor = widget;
+    } catch {
+      // 書き込めなくても、入力はできる
+    }
+  });
+  dom.addEventListener("focusout", () => {
+    try {
+      if (app.workspace.activeEditor === widget) app.workspace.activeEditor = null;
+    } catch {
+      // 同上
+    }
+  });
+
+  async function saveNow() {
+    if (!state.dirty || app.vault.getAbstractFileByPath(file.path) !== file) return;
+    const mine = getText();
+    state.dirty = false;
+    state.saving = true;
+    let result = null;
+    try {
+      await app.vault.process(file, (data) => {
+        // state.base は、書く前に新しい中身へ進めておく（直後の modify イベントを、自分の書き込みと見分けるため）
+        if (data === state.base) {
+          state.base = mine;
+          result = { kind: "plain", text: mine };
+          return mine;
+        }
+        const merged = mergeChange(state.base, mine, data);
+        if (merged !== null) {
+          state.base = merged;
+          result = { kind: "merged", text: merged };
+          return merged;
+        }
+        const note = conflictBlock(state.base, mine, moment().format("YYYY-MM-DD HH:mm"));
+        const next = `${data.replace(/\n*$/, "\n")}\n${note}\n`;
+        state.base = next;
+        result = { kind: "conflict", text: next };
+        return next;
+      });
+    } catch {
+      result = null;
+    }
+    state.saving = false;
+    if (!result) {
+      state.dirty = true;
+      if (!state.failed) new Notice(TEXT.saveFailed);
+      state.failed = true;
+      return;
+    }
+    state.failed = false;
+    if (result.kind === "conflict") new Notice(TEXT.conflictSaved);
+    if (state.disposed) return;
+    if (result.kind !== "plain") {
+      // エディタを、書いたノートに合わせる。保存中に打った分があれば、それも当てはめて残す
+      const current = getText();
+      if (current === mine) {
+        setEditorText(result.text);
+      } else {
+        const next = mergeChange(mine, current, result.text);
+        if (next === null) {
+          state.base = mine; // 次の保存で、もう一度いまのノートと照らし合わせる
+          return;
+        }
+        setEditorText(next);
+        state.base = result.text;
+        state.dirty = true;
+      }
+    }
+    // 保存の間に、ノートが外から変わっていないか見る
+    await api.onExternal();
+  }
+
+  const api = {
+    cm,
+    widget,
+    focus: () => cm.focus(),
+    // 保存を1つずつ順番に行う。完了を待てる
+    save() {
+      window.clearTimeout(state.timer);
+      state.queue = state.queue.then(saveNow, saveNow);
+      return state.queue;
+    },
+    // ノートが外から変わったとき。自分の書き込みなら何もしない。
+    // 未保存の入力があれば、保存のときに統合するのでここでは何もしない。なければ、エディタを最新にする
+    async onExternal() {
+      if (state.dirty || state.saving || state.disposed) return;
+      let disk;
+      try {
+        disk = await app.vault.read(file);
+      } catch {
+        return;
+      }
+      if (disk === state.base || state.dirty || state.saving || state.disposed) return;
+      state.base = disk;
+      setEditorText(disk);
+    },
+    // 保存してから片付ける。保存が終わる Promise を返す
+    dispose() {
+      state.finalText = cm.state.doc.toString();
+      const done = api.save();
+      state.disposed = true;
+      try {
+        if (app.workspace.activeEditor === widget) app.workspace.activeEditor = null;
+      } catch {
+        // 書き込めなければ、そのまま
+      }
+      try {
+        component.removeChild(widget);
+      } catch {
+        // 片付けに失敗しても、窓は閉じられる
+      }
+      return done;
+    },
+  };
+  return api;
+}
+
 // のぞき窓の大きさと位置の決まり
 const MIN_W = 280;
 const MIN_H = 160;
@@ -128,6 +460,8 @@ const SCREEN_MARGIN = 8;
 const GRAB_PX = 96; // 窓が画面の外へ出ても、タイトルバーをこれだけは画面に残す（PC）
 const DRAG_START_PX = 8; // ボタンの上で、これだけ動かしたら「移動」とみなす
 const MOBILE_GRAB_PX = 56; // 同じく、スマホ。□ や ✖ のボタンより広く、指で掴める幅
+const DOUBLE_TAP_MS = 350; // タイトルバーを、この時間内に2回タップ（クリック）したら、畳む・戻す
+const DOUBLE_TAP_PX = 24; // 2回のタップの位置が、これ以内なら同じ場所とみなす
 const CASCADE_PX = 28; // 新しい窓を少しずらして出す幅
 const CASCADE_STEPS = 6;
 const Z_BASE = 30; // 吹き出し・メニュー・通知（60以上）より下に置く
@@ -188,18 +522,40 @@ async function renderPeek(ctx) {
   const { app, plugin, component, contentEl, trail } = ctx;
   const { file, subpath } = trail[trail.length - 1];
   const renderId = (ctx.renderId = (ctx.renderId ?? 0) + 1);
+  // 編集中だったら、保存が終わってから描き直す（古い中身を見せないため）
+  const previous = ctx.edit;
+  ctx.edit = null;
+  if (previous) await previous.dispose();
+  if (renderId !== ctx.renderId) return;
   contentEl.empty();
 
   // 色付きのタイトルバー
   const header = contentEl.createDiv({ cls: "peek-window-header" });
   const bar = header.createDiv({ cls: "peek-window-bar" });
-  if (trail.length > 1) {
+  if (trail.length > 1 && !ctx.editing) {
     bar.createEl("button", { text: TEXT.back }).addEventListener("click", () => {
       trail.pop();
       void renderPeek(ctx);
     });
   }
   bar.createDiv({ cls: "peek-window-title", text: file.basename });
+  // 編集の切り替え（PC のみ。エディタを取り出せたときだけ）
+  if (!Platform.isMobile && getEmbedFactory(app)) {
+    const label = ctx.editing ? TEXT.doneEditing : TEXT.edit;
+    const editBtn = bar.createEl("button", { cls: "peek-window-icon-button", attr: { "aria-label": label } });
+    setIcon(editBtn, ctx.editing ? "check" : "pencil");
+    editBtn.addEventListener("click", () => {
+      ctx.editing = !ctx.editing;
+      void renderPeek(ctx);
+    });
+  }
+  // ＿ = タイトルバーだけにする（もう一度押すと戻る）。並びは 🖊 ＿ □ ✖
+  const minBtn = bar.createEl("button", {
+    cls: "peek-window-icon-button peek-window-min-button",
+    attr: { "aria-label": ctx.collapsed ? TEXT.restore : TEXT.minimize },
+  });
+  setIcon(minBtn, "minus");
+  minBtn.addEventListener("click", () => ctx.toggleCollapse());
   // 右端: □ = ページを開く、✖ = 閉じる
   const openBtn = bar.createEl("button", { cls: "peek-window-icon-button", attr: { "aria-label": TEXT.open } });
   setIcon(openBtn, "square");
@@ -210,6 +566,22 @@ async function renderPeek(ctx) {
   const closeBtn = bar.createEl("button", { cls: "peek-window-icon-button", attr: { "aria-label": TEXT.close } });
   setIcon(closeBtn, "x");
   closeBtn.addEventListener("click", () => ctx.close());
+
+  if (ctx.editing) {
+    const editorBody = contentEl.createDiv({ cls: "peek-window-body peek-window-editor" });
+    const text = await app.vault.read(file);
+    if (renderId !== ctx.renderId) return;
+    const edit = await mountEditor(ctx, editorBody, file, text);
+    if (renderId !== ctx.renderId) {
+      void edit?.dispose();
+      return;
+    }
+    ctx.edit = edit;
+    if (edit) return edit.focus();
+    // エディタを作れなかったら、閲覧に戻す
+    ctx.editing = false;
+    editorBody.remove();
+  }
 
   const body = contentEl.createDiv({ cls: "peek-window-body markdown-rendered" });
   const markdown = await app.vault.cachedRead(file);
@@ -263,14 +635,19 @@ class PeekWindow {
     this.win.addEventListener("resize", this.onWindowResize);
     plugin.windows.push(this);
     plugin.raise(this);
-    void renderPeek({
+    this.ctx = {
       app: plugin.app,
       plugin,
       component: this.component,
       contentEl: this.contentEl,
       trail: this.trail,
       close: () => this.close(),
-    });
+      toggleCollapse: () => this.toggleCollapse(),
+      collapsed: false,
+      editing: false,
+      edit: null,
+    };
+    void renderPeek(this.ctx);
   }
 
   get current() {
@@ -307,9 +684,20 @@ class PeekWindow {
     Object.assign(this.el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
   }
 
+  // たたんでいる間も、本来の高さ（style に残してある）を返す。そうしないと、低い高さが記憶されてしまう
   rect() {
     const r = this.el.getBoundingClientRect();
-    return { x: r.left, y: r.top, w: r.width, h: r.height };
+    const full = this.ctx?.collapsed ? parseFloat(this.el.style.height) : NaN;
+    return { x: r.left, y: r.top, w: r.width, h: Number.isFinite(full) ? full : r.height };
+  }
+
+  // ＿ ボタン: タイトルバーだけにする / 戻す。高さの数字は変えず、見た目だけ切り替える
+  toggleCollapse() {
+    this.ctx.collapsed = !this.ctx.collapsed;
+    this.el.classList.toggle("is-collapsed", this.ctx.collapsed);
+    this.el
+      .querySelector(".peek-window-min-button")
+      ?.setAttribute("aria-label", this.ctx.collapsed ? TEXT.restore : TEXT.minimize);
   }
 
   // タイトルバーをつかんで動かす。ボタン（□ ✖ 「戻る」）の上でも動かせる:
@@ -321,6 +709,7 @@ class PeekWindow {
       const onButton = Boolean(e.target.closest("button"));
       const start = { px: e.clientX, py: e.clientY, ...this.rect() };
       let dragging = false;
+      let moved = false; // DRAG_START_PX 以上動かしたか（動かしていなければ、タップ）
       const grabHeader = (pointerId) => {
         dragging = true;
         // 動かし始めてからつかむ（押した瞬間につかむと、ボタンへのタップが届かなくなる）
@@ -339,10 +728,12 @@ class PeekWindow {
         if (ev.pointerId !== e.pointerId) return;
         const dx = ev.clientX - start.px;
         const dy = ev.clientY - start.py;
-        if (!dragging) {
+        if (!moved) {
+          // タップのわずかな手ぶれでは、窓を動かさない
           if (Math.hypot(dx, dy) < DRAG_START_PX) return;
-          grabHeader(ev.pointerId);
+          moved = true;
         }
+        if (!dragging) grabHeader(ev.pointerId);
         const pos = clampPosition(
           start.x + dx,
           start.y + dy,
@@ -361,6 +752,15 @@ class PeekWindow {
         doc.removeEventListener("pointermove", move);
         doc.removeEventListener("pointerup", finish);
         doc.removeEventListener("pointercancel", finish);
+        // ボタン以外のところを動かさずに離した = タップ。続けて2回タップしたら、畳む・戻す
+        if (ev.type === "pointerup" && !moved && !onButton) {
+          const last = this.lastTap;
+          const again =
+            last && ev.timeStamp - last.time <= DOUBLE_TAP_MS && Math.hypot(ev.clientX - last.x, ev.clientY - last.y) <= DOUBLE_TAP_PX;
+          this.lastTap = again ? null : { time: ev.timeStamp, x: ev.clientX, y: ev.clientY };
+          if (again) this.toggleCollapse();
+          return;
+        }
         if (!dragging) return;
         // 移動のあとに指を離しただけなので、ボタンが押されたことにしない
         if (onButton && ev.type === "pointerup") {
@@ -416,6 +816,10 @@ class PeekWindow {
     this.win.removeEventListener("resize", this.onWindowResize);
     const i = this.plugin.windows.indexOf(this);
     if (i >= 0) this.plugin.windows.splice(i, 1);
+    // 編集中なら、変更を保存してから片付ける
+    void this.ctx.edit?.dispose();
+    this.ctx.edit = null;
+    this.ctx.renderId = (this.ctx.renderId ?? 0) + 1;
     this.plugin.removeChild(this.component);
     this.el.remove();
   }
@@ -434,9 +838,9 @@ module.exports = class PeekWindowPlugin extends Plugin {
     this.registerEvent(
       this.app.workspace.on("file-menu", (menu, file, source) => {
         if (!(file instanceof TFile) || file.extension !== "md") return;
-        if (!LINK_MENU_SOURCES.includes(source)) return;
-        // 見出しへのリンクなら、その見出しの位置から見せたい。触ったリンクの宛先を、直前に触った場所から探す
-        const touched = this.touchedLink();
+        if (!MENU_SOURCES.includes(source)) return;
+        // リンクのメニューのとき、見出しへのリンクなら、その見出しの位置から見せたい。触ったリンクの宛先を、直前に触った場所から探す
+        const touched = source === LINK_MENU_SOURCE ? this.touchedLink() : null;
         const subpath = touched && touched.file.path === file.path ? touched.subpath : "";
         // 「新規タブで開く」「新規ウィンドウで開く」と同じ区分（open）に入れる
         menu.addItem((item) =>
@@ -457,10 +861,45 @@ module.exports = class PeekWindowPlugin extends Plugin {
       },
     });
 
+    // 窓をまとめて操作するコマンド（窓がないときは出ない。ホットキーは使う人が割り当てる）
+    this.addCommand({
+      id: "close-front-window",
+      name: TEXT.closeFront,
+      checkCallback: (checking) => {
+        if (this.windows.length === 0) return false;
+        if (!checking) this.closeFront();
+        return true;
+      },
+    });
+    this.addCommand({
+      id: "close-all-windows",
+      name: TEXT.closeAll,
+      checkCallback: (checking) => {
+        if (this.windows.length === 0) return false;
+        if (!checking) this.closeAll();
+        return true;
+      },
+    });
+    this.addCommand({
+      id: "toggle-collapse-all-windows",
+      name: TEXT.collapseAll,
+      checkCallback: (checking) => {
+        if (this.windows.length === 0) return false;
+        if (!checking) this.toggleCollapseAll();
+        return true;
+      },
+    });
+
     // のぞいているノートが消えたら窓を閉じ、名前が変わったらタイトルを直す
     this.registerEvent(
       this.app.vault.on("delete", (file) => {
         for (const w of [...this.windows]) if (w.current.file === file) w.close();
+      }),
+    );
+    // 編集中のノートが外から変わったら、エディタに反映する（未保存の変更があれば上書きしない）
+    this.registerEvent(
+      this.app.vault.on("modify", (file) => {
+        for (const w of this.windows) if (w.ctx.edit && w.current.file === file) void w.ctx.edit.onExternal();
       }),
     );
     this.registerEvent(
@@ -495,6 +934,21 @@ module.exports = class PeekWindowPlugin extends Plugin {
     const existing = this.windows.find((w) => w.current.file === file && w.current.subpath === subpath);
     if (existing) return this.raise(existing);
     new PeekWindow(this, file, subpath);
+  }
+
+  // 一番前（最後に触った）窓を閉じる。this.windows は、前にあるものほど後ろに並ぶ
+  closeFront() {
+    this.windows[this.windows.length - 1]?.close();
+  }
+
+  closeAll() {
+    for (const w of [...this.windows]) w.close();
+  }
+
+  // 1つでも開いている窓があれば、すべて畳む。すべて畳まれていれば、すべて戻す
+  toggleCollapseAll() {
+    const anyOpen = this.windows.some((w) => !w.ctx.collapsed);
+    for (const w of this.windows) if (w.ctx.collapsed !== anyOpen) w.toggleCollapse();
   }
 
   // 触った窓を一番前に出す
@@ -543,3 +997,6 @@ module.exports.mobileStartRect = mobileStartRect;
 module.exports.clampPosition = clampPosition;
 module.exports.isRect = isRect;
 module.exports.toggleTaskInText = toggleTaskInText;
+module.exports.changedRange = changedRange;
+module.exports.mergeChange = mergeChange;
+module.exports.conflictBlock = conflictBlock;

@@ -84,6 +84,30 @@
   flex: 1;
 }
 
+/* ＿ でたたんだ窓: タイトルバーだけ。高さの数字（style）は残したまま、見た目だけ低くする */
+.peek-window.is-collapsed {
+  height: auto !important;
+  min-height: 0;
+}
+
+.peek-window.is-collapsed .peek-window-body,
+.peek-window.is-collapsed .peek-window-resize {
+  display: none;
+}
+
+/* 編集（試作）: エディタ自身がスクロールするので、余白は本文の側で持たない */
+.peek-window .peek-window-editor {
+  padding: var(--size-4-2) var(--size-4-3);
+  cursor: text;
+}
+
+/* 埋め込み部品が付ける、ノート名の見出しと「開く」アイコンは、窓では要らない（窓のタイトルバーにある） */
+.peek-window .peek-window-editor .inline-title,
+.peek-window .peek-window-editor .markdown-embed-title,
+.peek-window .peek-window-editor .markdown-embed-link {
+  display: none;
+}
+
 .peek-window-resize {
   position: absolute;
   right: 0;

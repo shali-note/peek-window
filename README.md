@@ -2,33 +2,54 @@
 
 [日本語](README.ja.md)
 
-An Obsidian plugin that lets you peek at a linked note without leaving the note you are reading.
+An Obsidian plugin that lets you peek at a linked note without leaving the note you are reading, and edit it in place on desktop.
 
 On a phone there is no hover, so there was no easy way to look at where a link goes. Long-press an internal link, choose **Peek at page**, and the linked note opens in a small window on top of the current note. Close it, and you are back where you were.
 
 ## Features
 
-- Adds **Peek at page** to the menu that appears when you long-press an internal link (right-click on desktop).
-- Shows the linked note rendered like a normal note, with scrolling. For a link to a heading (`[[Note#Heading]]`), it starts at that heading.
+- Adds **Peek at page** to the menu that appears when you long-press an internal link (right-click on desktop). It is also in the right-click menu of a note in the file explorer.
+- Shows the note rendered like a normal note, with scrolling. For a link to a heading (`[[Note#Heading]]`), it starts at that heading. From the file explorer it starts at the top.
 - The window stays until you close it: it survives switching notes, and on desktop you can open several at once. Drag the title bar to move it and the bottom-right corner to resize it (size and position are remembered). On a phone it opens in the lower half of the screen and you can drag it with your finger. You can push it partly off the side of the screen, so the note behind it stays easy to use.
+- Title bar buttons, left to right: **Edit** (pencil, desktop only), **Collapse** (minus), **Open** (square) and **Close** (cross). Collapse shrinks the window to its title bar; press it again to restore. Double-clicking (or double-tapping) the title bar does the same.
 - Links inside the peeked note can be peeked at too. **Back** returns to the previous one, and **Open** opens the note in a tab.
-- Adds the command **Peek at link under cursor**. It works only when the cursor is on an internal link in the editor, and otherwise does nothing. You can give it a hotkey, or put it on the mobile toolbar.
+- Edit the note right in the window (desktop only). See [Editing](#editing-desktop-only).
+- Adds four commands. You can give each a hotkey in Settings → Hotkeys.
+  - **Peek at link under cursor** works only when the cursor is on an internal link in the editor, and otherwise does nothing. You can also put it on the mobile toolbar.
+  - **Close the frontmost peek window** closes the window you touched last.
+  - **Close all peek windows**.
+  - **Collapse or restore all peek windows** collapses every window, or restores them all if they are already collapsed.
+
+  The last three appear only while a window is open. The plugin does not bind any key by itself.
+
+## Editing (desktop only)
+
+Press the pencil button and the window becomes an editor, like the one Obsidian uses for an embedded note. The note's properties (frontmatter) appear as the Properties panel above the text, and you can edit them there. Press the check mark to go back to reading.
+
+- Your changes are saved automatically, about 0.7 seconds after you stop typing, and again when you finish editing or close the window.
+- If the note changes somewhere else while you are editing (another tab, sync, an external tool):
+  - With no unsaved typing, the window simply shows the latest text.
+  - With unsaved typing, the plugin applies your change to the latest note when it can tell where it belongs. Other people's changes and yours both stay.
+  - If it cannot tell (for example, both changed the same place), it adds a collapsed callout at the end of the note, titled "A write conflict occurred", with the lines you wrote. Nothing you typed is lost. Move what you need into the text, then delete the callout.
+- This uses an undocumented internal part of Obsidian (the component behind `![[note]]` embeds, which includes the Properties panel). If an Obsidian update changes it, the pencil button stops appearing and the window keeps working for reading.
+- Not available on phones, where the keyboard would cover the window.
 
 ## Usage
 
-1. Open a note that has an internal link.
-2. Long-press the link (right-click on desktop). In the menu, choose **Peek at page**.
-3. Scroll to read. Tap a link in the window to peek further, **Back** to return, **Open** to open the note.
+1. Open a note that has an internal link, or find a note in the file explorer.
+2. Long-press the link (right-click on desktop, or right-click the note in the file explorer). In the menu, choose **Peek at page**.
+3. Scroll to read. Tap a link in the window to peek further, **Back** to return, **Open** to open the note. On desktop, press the pencil to edit.
 
 Or put the cursor on a link in the editor and run **Peek at link under cursor** from the command palette.
 
 ## Limitations
 
-- The command needs the editor's cursor, so it is not available in Reading view. In Reading view, use the long-press menu.
+- **Peek at link under cursor** needs the editor's cursor, so it is not available in Reading view. In Reading view, use the long-press menu.
 - Long-pressing a link may also select text. This is how Obsidian and iOS handle a long press, not something the plugin changes.
-- The window is for reading; you cannot edit text inside it. The only exception is checkboxes: ticking one writes the change to the note. Checkboxes in an embedded note cannot be ticked.
+- When you are only reading, text cannot be edited in the window. The exception is checkboxes: ticking one writes the change to the note. Checkboxes in an embedded note cannot be ticked. (While editing, checkboxes are ordinary text.)
+- Editing is desktop only. Typing with an IME (for example Japanese) has not been checked during composition, only after the text is committed.
 - Block links (`[[Note#^id]]`) show the whole note from the top.
-- Tested on Windows and iPhone. macOS, Linux, iPad and Android are not tested yet.
+- Reading, the long-press menu, and dragging were tested on Windows and iPhone. Editing, the collapse button, double-click, the extra commands and the file explorer menu were tested on Windows only. macOS, Linux, iPad and Android are not tested yet.
 
 ## Help wanted
 
@@ -36,7 +57,7 @@ I only have Windows, iPhone and iPad to test on. If you use macOS, Linux or Andr
 
 ## Notes
 
-- Uses only Obsidian's documented API (`file-menu` event and `MarkdownRenderer`).
+- Reading uses only Obsidian's documented API (`file-menu` event and `MarkdownRenderer`). Editing uses the undocumented editor component described above.
 - Makes no network requests and collects no data.
 
 ## Manual installation
