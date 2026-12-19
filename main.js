@@ -158,6 +158,12 @@ const SAVE_DELAY_MS = 700;
 const USER_EVENTS = ["input", "delete", "undo", "redo", "move"];
 let embedFactory; // undefined = まだ試していない、null = 使えない
 
+// ノートを、フロントマター（先頭の --- で囲まれた部分）と本文に分ける
+function splitFrontmatter(text) {
+  const m = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(text);
+  return m ? { front: m[0], body: text.slice(m[0].length) } : { front: "", body: text };
+}
+
 function getEmbedFactory(app) {
   if (embedFactory !== undefined) return embedFactory;
   embedFactory = null;
@@ -291,9 +297,12 @@ async function mountEditor(ctx, el, file, text) {
   try {
     widget = make({ app, containerEl: el, state: {} }, file, "");
     // 部品は、プロパティのパネルで変更されたときも、入力から約2秒後にも、save を呼ぶ。ここで受け取って、こちらの保存に回す。
-    // パネルの変更のときは、新しいノート全体が渡される
+    // パネルの変更のときは、新しいノート全体が渡されるが、その本文は、部品が覚えている古いもの（いまの入力が入っていない）。
+    // そのまま使うと、パネルを触った瞬間に、本文の入力が消える。だから、フロントマターだけを受け取り、本文は、いまのエディタのものを使う
     widget.save = (next) => {
-      if (typeof next === "string") replaceText(next);
+      if (typeof next === "string") {
+        replaceText(splitFrontmatter(next).front + splitFrontmatter(cm.state.doc.toString()).body);
+      }
       schedule();
       return Promise.resolve();
     };
@@ -1038,5 +1047,6 @@ module.exports.clampPosition = clampPosition;
 module.exports.isRect = isRect;
 module.exports.toggleTaskInText = toggleTaskInText;
 module.exports.changedRange = changedRange;
+module.exports.splitFrontmatter = splitFrontmatter;
 module.exports.mergeChange = mergeChange;
 module.exports.conflictBlock = conflictBlock;
