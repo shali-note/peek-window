@@ -75,6 +75,7 @@
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-m);
   box-shadow: var(--shadow-l);
+  height: var(--peek-height);
 }
 
 .peek-window-content {
@@ -100,9 +101,9 @@
   padding-bottom: var(--size-4-8);
 }
 
-/* ＿ でたたんだ窓: タイトルバーだけ。高さの数字（style）は残したまま、見た目だけ低くする */
+/* ＿ でたたんだ窓: タイトルバーだけ。高さの数字（--peek-height）は残したまま、見た目だけ低くする */
 .peek-window.is-collapsed {
-  height: auto !important;
+  height: auto;
   min-height: 0;
 }
 

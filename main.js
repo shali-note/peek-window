@@ -755,7 +755,9 @@ class PeekWindow {
   }
 
   setRect({ x, y, w, h }) {
-    Object.assign(this.el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+    Object.assign(this.el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px` });
+    // 高さは CSS 変数に持つ。たたんでいる間も本来の高さを残し、見た目だけ CSS で低くするため（!important を使わずに済む）
+    this.el.style.setProperty("--peek-height", `${h}px`);
   }
 
   // 設定の、文字の大きさと不透明度を、窓に反映する（100% のときは、何も指定しない）
@@ -787,10 +789,10 @@ class PeekWindow {
     this.plugin.rememberRect(this.beforeKeyboard ?? this.rect());
   }
 
-  // たたんでいる間も、本来の高さ（style に残してある）を返す。そうしないと、低い高さが記憶されてしまう
+  // たたんでいる間も、本来の高さ（CSS 変数に残してある）を返す。そうしないと、低い高さが記憶されてしまう
   rect() {
     const r = this.el.getBoundingClientRect();
-    const full = this.ctx?.collapsed ? parseFloat(this.el.style.height) : NaN;
+    const full = this.ctx?.collapsed ? parseFloat(this.el.style.getPropertyValue("--peek-height")) : NaN;
     return { x: r.left, y: r.top, w: r.width, h: Number.isFinite(full) ? full : r.height };
   }
 
@@ -895,7 +897,7 @@ class PeekWindow {
         const maxW = Math.max(MIN_W, this.win.innerWidth - start.x - SCREEN_MARGIN);
         const maxH = this.win.innerHeight - this.insets().bottom - start.y - SCREEN_MARGIN;
         this.el.style.width = `${clamp(start.w + ev.clientX - start.px, MIN_W, maxW)}px`;
-        this.el.style.height = `${clamp(start.h + ev.clientY - start.py, MIN_H, maxH)}px`;
+        this.el.style.setProperty("--peek-height", `${clamp(start.h + ev.clientY - start.py, MIN_H, maxH)}px`);
       };
       const end = () => {
         handle.removeEventListener("pointermove", move);
