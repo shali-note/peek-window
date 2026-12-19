@@ -38,6 +38,20 @@
   padding: 0;
 }
 
+/* Obsidian のスマホ・タブレット用の規則は、button に横の余白（最大 20px）を足す。
+   アイコンの入る幅が 0 になって見えなくなるので、窓のアイコンボタンは、より強い指定で余白を 0 にする */
+.peek-window .peek-window-bar button.peek-window-icon-button {
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* タッチ端末: 指で押せる大きさ */
+.peek-window.is-touch .peek-window-bar button.peek-window-icon-button {
+  width: var(--size-4-8);
+  height: var(--size-4-8);
+}
+
 .peek-window-icon-button:hover,
 .peek-window-bar button:hover {
   background-color: rgba(255, 255, 255, 0.2);
