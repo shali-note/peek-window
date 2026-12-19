@@ -6,12 +6,22 @@ An Obsidian plugin that lets you peek at a linked note without leaving the note 
 
 On a phone there is no hover, so there was no easy way to look at where a link goes. Long-press an internal link, choose **Peek at page**, and the linked note opens in a small window on top of the current note. Close it, and you are back where you were.
 
+![Right-click a link, choose Peek at page, peek at another note inside the window, and go back](images/en/peek-open.gif)
+
 ## Features
 
 - Adds **Peek at page** to the menu that appears when you long-press an internal link (right-click on desktop). It is also in the right-click menu of a note in the file explorer.
+
+  ![Right-click a note in the file explorer, choose Peek at page, and the note opens in a window](images/en/explorer.gif)
 - Shows the note rendered like a normal note, with scrolling. For a link to a heading (`[[Note#Heading]]`), it starts at that heading. From the file explorer it starts at the top.
 - The window stays until you close it: it survives switching notes, and on desktop you can open several at once. Drag the title bar to move it and the bottom-right corner to resize it (size and position are remembered). On a phone it opens in the lower half of the screen and you can drag it with your finger. You can push it partly off the side of the screen, so the note behind it stays easy to use.
+
+  ![Moving a peek window by its title bar and resizing it from the bottom-right corner](images/en/move-resize.gif)
+
+  ![Opening a second window, bringing the back one to the front by touching its title bar, and closing the front one](images/en/multiple.gif)
 - Title bar buttons, left to right: **Edit** (pencil, desktop only), **Collapse** (minus), **Open** (square) and **Close** (cross). Collapse shrinks the window to its title bar; press it again to restore. Double-clicking (or double-tapping) the title bar does the same.
+
+  ![Collapsing and restoring a window with the minus button and by double-clicking the title bar](images/en/collapse.gif)
 - Links inside the peeked note can be peeked at too. **Back** returns to the previous one, and **Open** opens the note in a tab.
 - Edit the note right in the window (desktop only). See [Editing](#editing-desktop-only).
 - Adds four commands. You can give each a hotkey in Settings → Hotkeys.
@@ -25,6 +35,8 @@ On a phone there is no hover, so there was no easy way to look at where a link g
 ## Editing (desktop only)
 
 Press the pencil button and the window becomes an editor, like the one Obsidian uses for an embedded note. The note's properties (frontmatter) appear as the Properties panel above the text, and you can edit them there. Press the check mark to go back to reading.
+
+![Editing a note in the window: adding a checklist item and changing a property](images/en/edit.gif)
 
 - Your changes are saved automatically, about 0.7 seconds after you stop typing, and again when you finish editing or close the window.
 - If the note changes somewhere else while you are editing (another tab, sync, an external tool):
