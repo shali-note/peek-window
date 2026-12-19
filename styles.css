@@ -96,6 +96,8 @@
 
 .peek-window .peek-window-body {
   flex: 1;
+  /* 末尾の行の下に、余白を取る（右下の大きさ変更の角にも、最後の行が重ならないように） */
+  padding-bottom: var(--size-4-8);
 }
 
 /* ＿ でたたんだ窓: タイトルバーだけ。高さの数字（style）は残したまま、見た目だけ低くする */
@@ -109,10 +111,32 @@
   display: none;
 }
 
-/* 編集（試作）: エディタ自身がスクロールするので、余白は本文の側で持たない */
+/* 編集（試作）: エディタ自身がスクロールするので、末尾の余白は、スクロールする中身の側（.cm-content）で持つ */
 .peek-window .peek-window-editor {
   padding: var(--size-4-2) var(--size-4-3);
   cursor: text;
+}
+.peek-window .peek-window-editor .cm-content {
+  padding-bottom: var(--size-4-8);
+}
+/* 本体の編集画面は、Bases の埋め込みを、左右の余白（24px）へはみ出させて広げる。窓の余白は、それより狭いので、
+   そのままだと窓の外へはみ出して切れる。窓の中では、はみ出さずに、本文の幅いっぱいに出す */
+.peek-window .peek-window-editor {
+  --bases-embed-width: 100%;
+  --bases-embed-transform: none;
+}
+
+/* 設定の、文字の大きさ（倍率）と不透明度。何も指定がなければ、これまでと同じ。
+   読む窓の本文は、本体の画面の文字（--font-ui-medium）と同じ大きさから、編集の窓は、エディタの文字の大きさ（--font-text-size）から、倍率をかける */
+.peek-window {
+  opacity: var(--peek-opacity, 1);
+}
+.peek-window .peek-window-body.markdown-rendered {
+  font-size: calc(var(--font-ui-medium) * var(--peek-font-scale, 1));
+}
+.peek-window .peek-window-editor .cm-content,
+.peek-window .peek-window-editor .metadata-container {
+  font-size: calc(var(--font-text-size) * var(--peek-font-scale, 1));
 }
 
 /* 画面の上下の、使えない幅（ノッチやホームバー）を測るための、見えない要素 */
@@ -148,6 +172,3 @@
   height: 36px;
 }
 
-.peek-window.is-touch .peek-window-body {
-  padding-bottom: var(--size-4-4);
-}

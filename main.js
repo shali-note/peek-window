@@ -1,4 +1,4 @@
-const { Plugin, MarkdownRenderer, MarkdownView, Component, Scope, Notice, Platform, TFile, setIcon, getLanguage, moment, parseLinktext } = require("obsidian");
+const { Plugin, PluginSettingTab, Setting, MarkdownRenderer, MarkdownView, Component, Scope, Notice, Platform, TFile, setIcon, getLanguage, moment, parseLinktext } = require("obsidian");
 
 const STRINGS = {
   en: {
@@ -23,6 +23,13 @@ const STRINGS = {
     conflictRemoved: "Deleted in the window:",
     minimize: "Collapse to title bar",
     restore: "Restore size",
+    settingEdit: "Allow editing in windows",
+    settingEditDesc: "Shows the edit button (pencil) in windows. Turn this off to make windows read-only. On phones and tablets, the window is lifted above the keyboard while you edit.",
+    settingFontScale: "Text size in windows",
+    settingFontScaleDesc: "Percent of the normal size. 100% is the default. It applies to the note text in reading and editing.",
+    settingOpacity: "Window opacity",
+    settingOpacityDesc: "100% is fully opaque (the default). Lower it to see the note behind a window.",
+    settingReset: "Reset to default",
   },
   ja: {
     peek: "ページをのぞく",
@@ -46,6 +53,13 @@ const STRINGS = {
     conflictRemoved: "窓で削除した部分:",
     minimize: "タイトルバーだけにする",
     restore: "元の大きさに戻す",
+    settingEdit: "窓の中での編集を許可する",
+    settingEditDesc: "窓に、編集のボタン（鉛筆）を出します。オフにすると、窓は読むだけになります。スマホ・タブレットでは、編集中、窓をキーボードの上へ持ち上げます。",
+    settingFontScale: "窓の文字の大きさ",
+    settingFontScaleDesc: "ふつうの大きさに対する割合です。100% が初期値です。読むときも、編集するときも、ノートの本文に効きます。",
+    settingOpacity: "窓の不透明度",
+    settingOpacityDesc: "100% が、透けない状態（初期値）です。下げると、窓の後ろのノートが透けて見えます。",
+    settingReset: "初期値に戻す",
   },
 };
 // getLanguage は Obsidian 1.8.7 以降。古い版は moment の言語を使う（簡体字中国語は zh-cn）
@@ -496,6 +510,11 @@ const CASCADE_PX = 28; // 新しい窓を少しずらして出す幅
 const CASCADE_STEPS = 6;
 const Z_BASE = 30; // 吹き出し・メニュー・通知（60以上）より下に置く
 const Z_MAX = 59;
+const FONT_SCALE_MIN = 70; // 窓の文字の大きさ（%）の範囲と刻み
+const FONT_SCALE_MAX = 200;
+const OPACITY_MIN = 40; // 窓の不透明度（%）の下限。これより下げると、窓の文字が読めなくなる
+const SETTING_STEP = 5;
+const KEYBOARD_MIN_PX = 120; // 見える範囲がこれ以上狭くなったら、キーボードが出ているとみなす
 
 function clamp(value, low, high) {
   return Math.min(Math.max(value, low), Math.max(low, high));
@@ -515,6 +534,14 @@ function fitRect(rect, viewW, viewH, insets = NO_INSETS, grab = null) {
     w,
     h,
   };
+}
+
+// キーボードが出て、見える範囲（上端 viewTop・高さ viewH）が狭くなったとき、窓がその中に収まるように位置と高さを直す
+function liftIntoView(rect, viewTop, viewH, insets = NO_INSETS) {
+  const top = viewTop + insets.top;
+  const bottom = viewTop + viewH - SCREEN_MARGIN;
+  const h = Math.min(rect.h, Math.max(MIN_H, bottom - top));
+  return { x: rect.x, y: clamp(rect.y, top, bottom - h), w: rect.w, h };
 }
 
 // ドラッグで動かすときの位置。タイトルバーは必ず画面に残す
@@ -567,8 +594,8 @@ async function renderPeek(ctx) {
     });
   }
   bar.createDiv({ cls: "peek-window-title", text: file.basename });
-  // 編集の切り替え（PC のみ。エディタを取り出せたときだけ）
-  if (!Platform.isMobile && getEmbedFactory(app)) {
+  // 編集の切り替え（設定でオンのとき、PC もスマホ・タブレットも。エディタを取り出せたときだけ）
+  if (plugin.editEnabled && getEmbedFactory(app)) {
     const label = ctx.editing ? TEXT.doneEditing : TEXT.edit;
     const editBtn = bar.createEl("button", { cls: "peek-window-icon-button", attr: { "aria-label": label } });
     setIcon(editBtn, ctx.editing ? "check" : "pencil");
@@ -669,6 +696,17 @@ class PeekWindow {
     // 画面の向きや大きさが変わったら、窓を画面の中に収め直す
     this.onWindowResize = () => this.setRect(this.fit(this.rect(), true));
     this.win.addEventListener("resize", this.onWindowResize);
+    this.applyAppearance();
+    // スマホ・タブレットで編集中にキーボードが出たら、窓をその上へ持ち上げる
+    this.beforeKeyboard = null;
+    this.onViewport = () => this.adjustForKeyboard();
+    this.win.visualViewport?.addEventListener("resize", this.onViewport);
+    this.win.visualViewport?.addEventListener("scroll", this.onViewport);
+    // アプリが裏に回るときは、待たずに保存する（そのまま止められても、入力が残るように）
+    this.onHidden = () => {
+      if (this.win.document.visibilityState === "hidden") void this.ctx.edit?.save();
+    };
+    this.win.document.addEventListener("visibilitychange", this.onHidden);
     plugin.windows.push(this);
     plugin.raise(this);
     this.ctx = {
@@ -718,6 +756,35 @@ class PeekWindow {
 
   setRect({ x, y, w, h }) {
     Object.assign(this.el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+  }
+
+  // 設定の、文字の大きさと不透明度を、窓に反映する（100% のときは、何も指定しない）
+  applyAppearance() {
+    const { fontScale, windowOpacity } = this.plugin;
+    const set = (name, on, value) => (on ? this.el.style.setProperty(name, value) : this.el.style.removeProperty(name));
+    set("--peek-font-scale", fontScale !== 100, String(fontScale / 100));
+    set("--peek-opacity", windowOpacity !== 100, String(windowOpacity / 100));
+    // 編集の窓は、文字の大きさが変わったことを、エディタに知らせる（カーソルや選択の位置を測り直す）
+    this.ctx?.edit?.cm.requestMeasure();
+  }
+
+  // 編集中にキーボードが出たら、窓を見える範囲に収める。閉じたら、元の位置へ戻す
+  adjustForKeyboard() {
+    const vv = this.win.visualViewport;
+    if (!Platform.isMobile || !vv) return;
+    const covered = this.win.innerHeight - (vv.height + vv.offsetTop);
+    if (this.ctx.editing && covered > KEYBOARD_MIN_PX) {
+      if (!this.beforeKeyboard) this.beforeKeyboard = this.rect();
+      this.setRect(liftIntoView(this.beforeKeyboard, vv.offsetTop, vv.height, this.insets()));
+    } else if (this.beforeKeyboard) {
+      this.setRect(this.fit(this.beforeKeyboard, true));
+      this.beforeKeyboard = null;
+    }
+  }
+
+  // 動かした位置・変えた大きさを覚える。キーボードで持ち上げている間は、持ち上げる前の位置を覚える
+  remember() {
+    this.plugin.rememberRect(this.beforeKeyboard ?? this.rect());
   }
 
   // たたんでいる間も、本来の高さ（style に残してある）を返す。そうしないと、低い高さが記憶されてしまう
@@ -807,7 +874,7 @@ class PeekWindow {
           header.addEventListener("click", block, { capture: true, once: true });
           this.win.setTimeout(() => header.removeEventListener("click", block, { capture: true }), 100);
         }
-        this.plugin.rememberRect(this.rect());
+        this.remember();
       };
       // ボタンの外へ素早く動かしても拾えるよう、窓ではなく画面全体で見る
       doc.addEventListener("pointermove", move);
@@ -834,7 +901,7 @@ class PeekWindow {
         handle.removeEventListener("pointermove", move);
         handle.removeEventListener("pointerup", end);
         handle.removeEventListener("pointercancel", end);
-        this.plugin.rememberRect(this.rect());
+        this.remember();
       };
       handle.addEventListener("pointermove", move);
       handle.addEventListener("pointerup", end);
@@ -862,6 +929,9 @@ class PeekWindow {
     if (this.closed) return;
     this.closed = true;
     this.win.removeEventListener("resize", this.onWindowResize);
+    this.win.visualViewport?.removeEventListener("resize", this.onViewport);
+    this.win.visualViewport?.removeEventListener("scroll", this.onViewport);
+    this.win.document.removeEventListener("visibilitychange", this.onHidden);
     this.releaseKeys();
     const i = this.plugin.windows.indexOf(this);
     if (i >= 0) this.plugin.windows.splice(i, 1);
@@ -874,6 +944,47 @@ class PeekWindow {
   }
 }
 
+class PeekWindowSettingTab extends PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+
+  display() {
+    const { containerEl } = this;
+    containerEl.empty();
+    new Setting(containerEl)
+      .setName(TEXT.settingEdit)
+      .setDesc(TEXT.settingEditDesc)
+      .addToggle((toggle) => toggle.setValue(this.plugin.editEnabled).onChange((on) => this.plugin.setEditEnabled(on)));
+    this.addSlider(containerEl, "fontScale", FONT_SCALE_MIN, FONT_SCALE_MAX, TEXT.settingFontScale, TEXT.settingFontScaleDesc);
+    this.addSlider(containerEl, "windowOpacity", OPACITY_MIN, 100, TEXT.settingOpacity, TEXT.settingOpacityDesc);
+  }
+
+  // 割合（%）を、スライダーで決める設定。右のボタンで、初期値（100%）へ戻せる
+  addSlider(containerEl, key, min, max, name, desc) {
+    new Setting(containerEl)
+      .setName(name)
+      .setDesc(desc)
+      .addSlider((slider) =>
+        slider
+          .setLimits(min, max, SETTING_STEP)
+          .setValue(this.plugin[key])
+          .setDynamicTooltip()
+          .onChange((value) => this.plugin.setAppearance({ [key]: value })),
+      )
+      .addExtraButton((button) =>
+        button
+          .setIcon("reset")
+          .setTooltip(TEXT.settingReset)
+          .onClick(async () => {
+            await this.plugin.setAppearance({ [key]: 100 });
+            this.display();
+          }),
+      );
+  }
+}
+
 module.exports = class PeekWindowPlugin extends Plugin {
   async onload() {
     this.windows = [];
@@ -882,6 +993,7 @@ module.exports = class PeekWindowPlugin extends Plugin {
     this.rectKey = Platform.isMobile ? "rectMobile" : "rect";
     this.saved = saved;
     this.rect = isRect(saved[this.rectKey]) ? saved[this.rectKey] : null;
+    this.addSettingTab(new PeekWindowSettingTab(this.app, this));
 
     // リンクの長押し（PC は右クリック）のメニューに「ページをのぞく」を足す
     this.registerEvent(
@@ -965,6 +1077,36 @@ module.exports = class PeekWindowPlugin extends Plugin {
     this.app.workspace.iterateAllLeaves((leaf) => this.attachWindow(leaf.view?.containerEl?.ownerDocument?.defaultView));
   }
 
+  // 窓の中で編集できるか（既定はオン。PC もスマホ・タブレットも共通。設定ファイルは同期されることがある）
+  get editEnabled() {
+    return this.saved.editEnabled !== false;
+  }
+
+  async setEditEnabled(on) {
+    this.saved = { ...this.saved, editEnabled: on };
+    await this.saveData(this.saved);
+    // 開いている窓にも反映する。オフにしたときは、編集中の窓を、保存してから読む状態へ戻す
+    for (const w of this.windows) {
+      if (!on) w.ctx.editing = false;
+      void renderPeek(w.ctx);
+    }
+  }
+
+  // 窓の文字の大きさ（%）と、不透明度（%）。範囲の外や、壊れた値は、初期値（100）に直して使う
+  get fontScale() {
+    return clamp(Number(this.saved.fontScale) || 100, FONT_SCALE_MIN, FONT_SCALE_MAX);
+  }
+
+  get windowOpacity() {
+    return clamp(Number(this.saved.windowOpacity) || 100, OPACITY_MIN, 100);
+  }
+
+  async setAppearance(patch) {
+    this.saved = { ...this.saved, ...patch };
+    await this.saveData(this.saved);
+    for (const w of this.windows) w.applyAppearance();
+  }
+
   attachWindow(win) {
     if (!win || this.attachedWindows.has(win)) return;
     this.attachedWindows.add(win);
@@ -1044,6 +1186,7 @@ module.exports.scrollToHeading = scrollToHeading;
 module.exports.fitRect = fitRect;
 module.exports.mobileStartRect = mobileStartRect;
 module.exports.clampPosition = clampPosition;
+module.exports.liftIntoView = liftIntoView;
 module.exports.isRect = isRect;
 module.exports.toggleTaskInText = toggleTaskInText;
 module.exports.changedRange = changedRange;
