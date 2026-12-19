@@ -3,7 +3,7 @@
   "name": "Peek Window",
   "version": "1.0.0",
   "minAppVersion": "1.5.0",
-  "description": "Peek at a linked note in a movable floating window, and edit it in place on desktop.",
+  "description": "Peek at a linked note in a movable floating window, and edit it in place.",
   "author": "shali",
   "authorUrl": "https://github.com/shali-note",
   "isDesktopOnly": false
