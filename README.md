@@ -42,9 +42,9 @@ Press the pencil button and the window becomes an editor, like the one Obsidian 
 - If the note changes somewhere else while you are editing (another tab, sync, an external tool):
   - With no unsaved typing, the window simply shows the latest text.
   - With unsaved typing, the plugin applies your change to the latest note when it can tell where it belongs. Other people's changes and yours both stay.
-  - If it cannot tell (for example, both changed the same place), it adds a collapsed callout at the end of the note, titled "A write conflict occurred", with the lines you wrote. Nothing you typed is lost. Move what you need into the text, then delete the callout.
-- This uses an undocumented internal part of Obsidian (the component behind `![[note]]` embeds, which includes the Properties panel). If an Obsidian update changes it, the pencil button stops appearing and the window keeps working for reading.
-- Not available on phones, where the keyboard would cover the window.
+  - If it cannot tell (for example, both changed the same place), it adds a collapsed callout at the end of the note, titled "A write conflict occurred (typed in the window)", with the lines you wrote. Nothing you typed is lost. Move what you need into the text, then delete the callout.
+- This uses an undocumented internal part of Obsidian (the component behind `![[note]]` embeds, which includes the Properties panel). It was checked on Obsidian 1.14.4. If an Obsidian update changes it, the pencil button stops appearing and the window keeps working for reading.
+- Not available on phones or tablets (on a phone, the keyboard would cover the window).
 
 ## Usage
 
@@ -59,7 +59,7 @@ Or put the cursor on a link in the editor and run **Peek at link under cursor** 
 - **Peek at link under cursor** needs the editor's cursor, so it is not available in Reading view. In Reading view, use the long-press menu.
 - Long-pressing a link may also select text. This is how Obsidian and iOS handle a long press, not something the plugin changes.
 - When you are only reading, text cannot be edited in the window. The exception is checkboxes: ticking one writes the change to the note. Checkboxes in an embedded note cannot be ticked. (While editing, checkboxes are ordinary text.)
-- Editing is desktop only. Typing with an IME (for example Japanese) has not been checked during composition, only after the text is committed.
+- Editing is desktop only. Typing with an IME (for example Japanese) was tried briefly on Windows and worked, but has not been tested in depth.
 - Block links (`[[Note#^id]]`) show the whole note from the top.
 - Reading, the long-press menu, and dragging were tested on Windows and iPhone. Editing, the collapse button, double-click, the extra commands and the file explorer menu were tested on Windows only. macOS, Linux, iPad and Android are not tested yet.
 
@@ -69,7 +69,7 @@ I only have Windows, iPhone and iPad to test on. If you use macOS, Linux or Andr
 
 ## Notes
 
-- Reading uses only Obsidian's documented API (`file-menu` event and `MarkdownRenderer`). Editing uses the undocumented editor component described above.
+- Everything except editing uses only Obsidian's documented API (for example the `file-menu` event and `MarkdownRenderer`). Editing uses the undocumented editor component described above.
 - Makes no network requests and collects no data.
 
 ## Manual installation
